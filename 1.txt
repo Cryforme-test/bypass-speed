@@ -1,0 +1,1072 @@
+local UserInputService = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+
+local player = Players.LocalPlayer
+
+local FLY_KEY = Enum.KeyCode.F
+local flySpeed = 50
+local flying = false
+local minSpeed = 1
+local maxSpeed = 500
+
+local TP_KEY = Enum.KeyCode.T
+local tpSpeed = 50
+local tpWalking = false
+
+local humanoid, rootPart
+local bodyVelocity, bodyForce
+local originalWalkSpeed, originalAutoRotate
+local deathConn
+
+local screenGui
+local mainFrame
+local minimizeBtn
+local flyFrame
+local tpFrame
+local flyControlFrame
+local flyControlMinimizeBtn
+local flyToggleBtn
+local flySliderBar
+local flySliderKnob
+local flySliderFill
+local flySpeedDisplay
+local flyStatusLabel
+local flyControlMinimized = false
+
+local function startFly()
+    if not humanoid or not rootPart or humanoid.Health <= 0 then return end
+    if tpWalking then stopTPWalk() end
+    flying = true
+
+    originalWalkSpeed = humanoid.WalkSpeed
+    originalAutoRotate = humanoid.AutoRotate
+
+    humanoid.WalkSpeed = 0
+    humanoid.AutoRotate = false
+    humanoid:SetStateEnabled(Enum.HumanoidStateType.Freefall, false)
+    humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+    humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+    humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+    humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+
+    bodyForce = Instance.new("BodyForce")
+    bodyForce.Force = Vector3.new(0, workspace.Gravity * rootPart.AssemblyMass, 0)
+    bodyForce.Parent = rootPart
+
+    bodyVelocity = Instance.new("BodyVelocity")
+    bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+    bodyVelocity.Parent = rootPart
+    
+    rootPart.Velocity = Vector3.new(0, 5, 0)
+end
+
+local function stopFly()
+    flying = false
+
+    if humanoid and humanoid.Parent then
+        humanoid.WalkSpeed = originalWalkSpeed or 16
+        humanoid.AutoRotate = (originalAutoRotate == nil) and true or originalAutoRotate
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+        humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
+    end
+
+    if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
+    if bodyForce then bodyForce:Destroy() bodyForce = nil end
+end
+
+local function toggleFly()
+    if flying then stopFly() else startFly() end
+end
+
+local function startTPWalk()
+    if not humanoid or not rootPart or humanoid.Health <= 0 then return end
+    if flying then stopFly() end
+    tpWalking = true
+    
+    originalWalkSpeed = humanoid.WalkSpeed
+    humanoid.WalkSpeed = 0
+    humanoid.AutoRotate = false
+end
+
+local function stopTPWalk()
+    tpWalking = false
+    
+    if humanoid and humanoid.Parent then
+        humanoid.WalkSpeed = originalWalkSpeed or 16
+        humanoid.AutoRotate = true
+    end
+end
+
+local function toggleTPWalk()
+    if tpWalking then stopTPWalk() else startTPWalk() end
+end
+
+local function onCharacterAdded(character)
+    flying = false
+    tpWalking = false
+    bodyVelocity = nil
+    bodyForce = nil
+
+    humanoid = character:WaitForChild("Humanoid")
+    rootPart = character:WaitForChild("HumanoidRootPart")
+
+    if deathConn then deathConn:Disconnect() end
+    deathConn = humanoid.Died:Connect(function()
+        stopFly()
+        stopTPWalk()
+    end)
+end
+
+player.CharacterAdded:Connect(onCharacterAdded)
+if player.Character then
+    onCharacterAdded(player.Character)
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == FLY_KEY then
+        toggleFly()
+    elseif input.KeyCode == TP_KEY then
+        toggleTPWalk()
+    end
+end)
+
+local function createBloodDrip(parent, xPos)
+    local drip = Instance.new("Frame")
+    drip.Size = UDim2.new(0, 2, 0, 0)
+    drip.Position = UDim2.new(0, xPos, 0, 0)
+    drip.BackgroundColor3 = Color3.fromRGB(120, 0, 0)
+    drip.BackgroundTransparency = 0.3
+    drip.Parent = parent
+    
+    local targetHeight = math.random(100, 400)
+    local duration = math.random(2, 5)
+    
+    local tween = TweenService:Create(drip, 
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        {Size = UDim2.new(0, 2, 0, targetHeight), Position = UDim2.new(0, xPos, 0, targetHeight)}
+    )
+    tween:Play()
+    
+    task.spawn(function()
+        task.wait(duration + 0.5)
+        drip:Destroy()
+    end)
+end
+
+local function createOrgan(x, y, size, color, shape)
+    local organ = Instance.new("Frame")
+    organ.Size = UDim2.new(0, size, 0, size)
+    organ.Position = UDim2.new(0, x, 0, y)
+    organ.BackgroundColor3 = color
+    organ.BackgroundTransparency = 0.4
+    organ.Parent = screenGui
+    
+    if shape == "heart" then
+        local corner1 = Instance.new("UICorner")
+        corner1.CornerRadius = UDim.new(1, 0)
+        corner1.Parent = organ
+        
+        local heartClone = Instance.new("Frame")
+        heartClone.Size = UDim2.new(0.6, 0, 0.6, 0)
+        heartClone.Position = UDim2.new(0.2, 0, 0.2, 0)
+        heartClone.BackgroundColor3 = color
+        heartClone.BackgroundTransparency = 0.5
+        heartClone.Parent = organ
+        local heartCorner = Instance.new("UICorner")
+        heartCorner.CornerRadius = UDim.new(1, 0)
+        heartCorner.Parent = heartClone
+    elseif shape == "eye" then
+        local pupil = Instance.new("Frame")
+        pupil.Size = UDim2.new(0.3, 0, 0.3, 0)
+        pupil.Position = UDim2.new(0.35, 0, 0.35, 0)
+        pupil.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+        pupil.Parent = organ
+        local pupilCorner = Instance.new("UICorner")
+        pupilCorner.CornerRadius = UDim.new(1, 0)
+        pupilCorner.Parent = pupil
+    end
+    
+    task.spawn(function()
+        for i = 1, 30 do
+            task.wait(0.1)
+            organ.Position = UDim2.new(0, x + math.sin(i/5) * 3, 0, y + math.cos(i/3) * 2)
+            organ.Rotation = organ.Rotation + math.random(-3, 3)
+            organ.BackgroundTransparency = organ.BackgroundTransparency + 0.01
+        end
+        organ:Destroy()
+    end)
+    
+    return organ
+end
+
+local function createScaryBackground()
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3 = Color3.fromRGB(5, 0, 0)
+    bg.BackgroundTransparency = 0.5
+    bg.Parent = screenGui
+    
+    for i = 1, 50 do
+        local x = math.random(0, screenGui.AbsoluteSize.X)
+        local y = math.random(0, screenGui.AbsoluteSize.Y)
+        local size = math.random(5, 20)
+        local colors = {
+            Color3.fromRGB(80, 0, 0),
+            Color3.fromRGB(100, 0, 0),
+            Color3.fromRGB(60, 0, 0),
+            Color3.fromRGB(120, 0, 0)
+        }
+        local stain = Instance.new("Frame")
+        stain.Size = UDim2.new(0, size, 0, size)
+        stain.Position = UDim2.new(0, x, 0, y)
+        stain.BackgroundColor3 = colors[math.random(1, #colors)]
+        stain.BackgroundTransparency = 0.3 + math.random() * 0.3
+        stain.Rotation = math.random(0, 360)
+        stain.Parent = bg
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0.5, 0)
+        corner.Parent = stain
+    end
+    
+    for i = 1, 15 do
+        local x = math.random(0, screenGui.AbsoluteSize.X)
+        local y = math.random(0, screenGui.AbsoluteSize.Y)
+        local size = math.random(30, 80)
+        local shapes = {"heart", "eye", "none"}
+        local shape = shapes[math.random(1, #shapes)]
+        local colors = {
+            Color3.fromRGB(150, 0, 0),
+            Color3.fromRGB(100, 0, 50),
+            Color3.fromRGB(80, 0, 80),
+            Color3.fromRGB(200, 0, 0)
+        }
+        createOrgan(x, y, size, colors[math.random(1, #colors)], shape)
+    end
+    
+    return bg
+end
+
+local function showBypassAnimation()
+    Lighting.Brightness = 0.2
+    Lighting.Ambient = Color3.fromRGB(50, 0, 0)
+    Lighting.OutdoorAmbient = Color3.fromRGB(40, 0, 0)
+    
+    local scaryBg = createScaryBackground()
+    
+    local overlay = Instance.new("Frame")
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    overlay.BackgroundTransparency = 0.3
+    overlay.Parent = screenGui
+
+    local textLabel = Instance.new("TextLabel")
+    textLabel.Size = UDim2.new(1, 0, 0, 80)
+    textLabel.Position = UDim2.new(0, 0, 0.3, 0)
+    textLabel.BackgroundTransparency = 1
+    textLabel.Text = "Bypass Anti-cheat"
+    textLabel.TextScaled = true
+    textLabel.Font = Enum.Font.GothamBold
+    textLabel.TextColor3 = Color3.fromRGB(180, 0, 0)
+    textLabel.TextXAlignment = Enum.TextXAlignment.Center
+    textLabel.TextYAlignment = Enum.TextYAlignment.Center
+    textLabel.Parent = overlay
+    
+    local glow = Instance.new("UIStroke")
+    glow.Thickness = 3
+    glow.Color = Color3.fromRGB(200, 0, 0)
+    glow.Transparency = 0.3
+    glow.Parent = textLabel
+
+    local dotLabel = Instance.new("TextLabel")
+    dotLabel.Size = UDim2.new(0, 40, 0, 80)
+    dotLabel.Position = UDim2.new(0.5, 60, 0.3, 0)
+    dotLabel.BackgroundTransparency = 1
+    dotLabel.Text = ""
+    dotLabel.TextScaled = true
+    dotLabel.Font = Enum.Font.GothamBold
+    dotLabel.TextColor3 = Color3.fromRGB(180, 0, 0)
+    dotLabel.TextXAlignment = Enum.TextXAlignment.Left
+    dotLabel.TextYAlignment = Enum.TextYAlignment.Center
+    dotLabel.Parent = overlay
+
+    local dots = {"", ".", "..", "...", "....", "....."}
+    local dotIndex = 0
+    local dotConnection
+
+    task.spawn(function()
+        while true do
+            task.wait(0.3)
+            local x = math.random(0, screenGui.AbsoluteSize.X)
+            createBloodDrip(overlay, x)
+        end
+    end)
+
+    dotConnection = RunService.Heartbeat:Connect(function()
+        dotIndex = dotIndex + 1
+        if dotIndex > #dots then dotIndex = 1 end
+        dotLabel.Text = dots[dotIndex]
+        
+        local flicker = math.random()
+        if flicker < 0.1 then
+            textLabel.TextColor3 = Color3.fromRGB(255, 0, 0)
+        else
+            textLabel.TextColor3 = Color3.fromRGB(180, 0, 0)
+        end
+    end)
+
+    task.wait(5)
+    dotConnection:Disconnect()
+    overlay:Destroy()
+    
+    for _, child in ipairs(scaryBg:GetChildren()) do
+        child:Destroy()
+    end
+    scaryBg:Destroy()
+
+    local successOverlay = Instance.new("Frame")
+    successOverlay.Size = UDim2.new(1, 0, 1, 0)
+    successOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    successOverlay.BackgroundTransparency = 0.3
+    successOverlay.Parent = screenGui
+
+    local successText = Instance.new("TextLabel")
+    successText.Size = UDim2.new(1, 0, 0, 80)
+    successText.Position = UDim2.new(0, 0, 0.3, 0)
+    successText.BackgroundTransparency = 1
+    successText.Text = "Bypass success!!!"
+    successText.TextScaled = true
+    successText.Font = Enum.Font.GothamBold
+    successText.TextColor3 = Color3.fromRGB(200, 0, 0)
+    successText.TextXAlignment = Enum.TextXAlignment.Center
+    successText.TextYAlignment = Enum.TextYAlignment.Center
+    successText.Parent = successOverlay
+    
+    local successGlow = Instance.new("UIStroke")
+    successGlow.Thickness = 4
+    successGlow.Color = Color3.fromRGB(255, 0, 0)
+    successGlow.Transparency = 0.2
+    successGlow.Parent = successText
+
+    task.spawn(function()
+        local count = 0
+        while count < 30 do
+            task.wait(0.2)
+            count = count + 1
+            local x = math.random(0, screenGui.AbsoluteSize.X)
+            local y = math.random(0, screenGui.AbsoluteSize.Y)
+            local size = math.random(20, 50)
+            local colors = {
+                Color3.fromRGB(150, 0, 0),
+                Color3.fromRGB(100, 0, 50),
+                Color3.fromRGB(80, 0, 80)
+            }
+            createOrgan(x, y, size, colors[math.random(1, #colors)], "heart")
+        end
+    end)
+
+    task.wait(3)
+    successOverlay:Destroy()
+
+    local heartOverlay = Instance.new("Frame")
+    heartOverlay.Size = UDim2.new(1, 0, 1, 0)
+    heartOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    heartOverlay.BackgroundTransparency = 0.3
+    heartOverlay.Parent = screenGui
+
+    local heartText = Instance.new("TextLabel")
+    heartText.Size = UDim2.new(1, 0, 0, 80)
+    heartText.Position = UDim2.new(0, 0, 0.3, 0)
+    heartText.BackgroundTransparency = 1
+    heartText.Text = "Have fun❤️"
+    heartText.TextScaled = true
+    heartText.Font = Enum.Font.GothamBold
+    heartText.TextXAlignment = Enum.TextXAlignment.Center
+    heartText.TextYAlignment = Enum.TextYAlignment.Center
+    heartText.Parent = heartOverlay
+
+    local hue = 0
+    local rainbowConnection = RunService.Heartbeat:Connect(function()
+        hue = (hue + 0.01) % 1
+        local color = Color3.fromHSV(hue, 1, 1)
+        heartText.TextColor3 = color
+    end)
+
+    task.spawn(function()
+        for i = 1, 20 do
+            task.wait(0.15)
+            local x = math.random(0, screenGui.AbsoluteSize.X)
+            local y = math.random(0, screenGui.AbsoluteSize.Y)
+            local size = math.random(15, 40)
+            createOrgan(x, y, size, Color3.fromRGB(150, 0, 0), "heart")
+        end
+    end)
+
+    local fadeTween = TweenService:Create(heartOverlay, 
+        TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+        {BackgroundTransparency = 1}
+    )
+    
+    local textFade = TweenService:Create(heartText, 
+        TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+        {TextTransparency = 1}
+    )
+    
+    task.wait(2)
+    fadeTween:Play()
+    textFade:Play()
+    
+    task.wait(3.5)
+    rainbowConnection:Disconnect()
+    heartOverlay:Destroy()
+    
+    Lighting.Brightness = 1
+    Lighting.Ambient = Color3.fromRGB(127, 127, 127)
+    Lighting.OutdoorAmbient = Color3.fromRGB(127, 127, 127)
+end
+
+local function createMainUI()
+    screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FlyTPUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.Parent = player:WaitForChild("PlayerGui")
+
+    showBypassAnimation()
+
+    mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(0, 260, 0, 60)
+    mainFrame.Position = UDim2.new(0, 12, 0, 50)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 20)
+    mainFrame.BackgroundTransparency = 0.1
+    mainFrame.ClipsDescendants = true
+    mainFrame.Parent = screenGui
+    
+    local mainCorner = Instance.new("UICorner")
+    mainCorner.CornerRadius = UDim.new(0, 8)
+    mainCorner.Parent = mainFrame
+    
+    local mainStroke = Instance.new("UIStroke")
+    mainStroke.Thickness = 1
+    mainStroke.Color = Color3.fromRGB(0, 180, 255)
+    mainStroke.Transparency = 0.3
+    mainStroke.Parent = mainFrame
+
+    minimizeBtn = Instance.new("TextButton")
+    minimizeBtn.Size = UDim2.new(0, 22, 0, 22)
+    minimizeBtn.Position = UDim2.new(1, -28, 0, 3)
+    minimizeBtn.Text = "−"
+    minimizeBtn.TextScaled = true
+    minimizeBtn.Font = Enum.Font.Gotham
+    minimizeBtn.BackgroundColor3 = Color3.fromRGB(20, 30, 50)
+    minimizeBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+    minimizeBtn.AutoButtonColor = false
+    minimizeBtn.Parent = mainFrame
+    
+    local minCorner = Instance.new("UICorner")
+    minCorner.CornerRadius = UDim.new(0, 5)
+    minCorner.Parent = minimizeBtn
+    
+    local isMinimized = false
+    
+    minimizeBtn.MouseButton1Click:Connect(function()
+        isMinimized = not isMinimized
+        
+        local targetSize = isMinimized and UDim2.new(0, 60, 0, 28) or UDim2.new(0, 260, 0, 60)
+        local targetTrans = isMinimized and 0.8 or 0.1
+        
+        local tween = TweenService:Create(mainFrame, 
+            TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {Size = targetSize, BackgroundTransparency = targetTrans}
+        )
+        tween:Play()
+        
+        if flyFrame and tpFrame then
+            flyFrame.Visible = not isMinimized
+            tpFrame.Visible = not isMinimized
+        end
+        
+        minimizeBtn.Text = isMinimized and "+" or "−"
+    end)
+
+    flyFrame = Instance.new("Frame")
+    flyFrame.Size = UDim2.new(0, 120, 0, 54)
+    flyFrame.Position = UDim2.new(0, 4, 0, 3)
+    flyFrame.BackgroundTransparency = 1
+    flyFrame.Parent = mainFrame
+
+    local flyTitle = Instance.new("TextLabel")
+    flyTitle.Size = UDim2.new(1, 0, 0, 14)
+    flyTitle.Position = UDim2.new(0, 0, 0, 0)
+    flyTitle.BackgroundTransparency = 1
+    flyTitle.Text = "FLIGHT"
+    flyTitle.TextScaled = true
+    flyTitle.Font = Enum.Font.Gotham
+    flyTitle.TextColor3 = Color3.fromRGB(0, 200, 255)
+    flyTitle.TextXAlignment = Enum.TextXAlignment.Left
+    flyTitle.Parent = flyFrame
+
+    local flyToggleBtn = Instance.new("TextButton")
+    flyToggleBtn.Size = UDim2.new(0, 40, 0, 20)
+    flyToggleBtn.Position = UDim2.new(0, 2, 0, 15)
+    flyToggleBtn.Text = "OFF"
+    flyToggleBtn.TextScaled = true
+    flyToggleBtn.Font = Enum.Font.Gotham
+    flyToggleBtn.BackgroundColor3 = Color3.fromRGB(20, 25, 40)
+    flyToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+    flyToggleBtn.Parent = flyFrame
+    
+    local flyBtnCorner = Instance.new("UICorner")
+    flyBtnCorner.CornerRadius = UDim.new(0, 4)
+    flyBtnCorner.Parent = flyToggleBtn
+
+    flyToggleBtn.MouseButton1Click:Connect(function()
+        toggleFly()
+    end)
+
+    local flySpeedLabel = Instance.new("TextLabel")
+    flySpeedLabel.Size = UDim2.new(0, 30, 0, 16)
+    flySpeedLabel.Position = UDim2.new(0, 2, 0, 37)
+    flySpeedLabel.BackgroundTransparency = 1
+    flySpeedLabel.Text = "SPD"
+    flySpeedLabel.TextScaled = true
+    flySpeedLabel.Font = Enum.Font.Gotham
+    flySpeedLabel.TextColor3 = Color3.fromRGB(150, 180, 200)
+    flySpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    flySpeedLabel.Parent = flyFrame
+
+    local flySpeedBox = Instance.new("TextBox")
+    flySpeedBox.Size = UDim2.new(0, 55, 0, 16)
+    flySpeedBox.Position = UDim2.new(0, 45, 0, 37)
+    flySpeedBox.Text = tostring(flySpeed)
+    flySpeedBox.TextScaled = true
+    flySpeedBox.Font = Enum.Font.Gotham
+    flySpeedBox.BackgroundColor3 = Color3.fromRGB(15, 20, 35)
+    flySpeedBox.TextColor3 = Color3.fromRGB(0, 200, 255)
+    flySpeedBox.ClearTextOnFocus = false
+    flySpeedBox.Parent = flyFrame
+    
+    local flyBoxCorner = Instance.new("UICorner")
+    flyBoxCorner.CornerRadius = UDim.new(0, 4)
+    flyBoxCorner.Parent = flySpeedBox
+
+    flySpeedBox.FocusLost:Connect(function(enterPressed)
+        local n = tonumber(flySpeedBox.Text)
+        if n then
+            flySpeed = math.max(1, math.floor(n))
+        end
+        flySpeedBox.Text = tostring(flySpeed)
+    end)
+
+    tpFrame = Instance.new("Frame")
+    tpFrame.Size = UDim2.new(0, 120, 0, 54)
+    tpFrame.Position = UDim2.new(0, 130, 0, 3)
+    tpFrame.BackgroundTransparency = 1
+    tpFrame.Parent = mainFrame
+
+    local tpTitle = Instance.new("TextLabel")
+    tpTitle.Size = UDim2.new(1, 0, 0, 14)
+    tpTitle.Position = UDim2.new(0, 0, 0, 0)
+    tpTitle.BackgroundTransparency = 1
+    tpTitle.Text = "TP WALK"
+    tpTitle.TextScaled = true
+    tpTitle.Font = Enum.Font.Gotham
+    tpTitle.TextColor3 = Color3.fromRGB(255, 180, 50)
+    tpTitle.TextXAlignment = Enum.TextXAlignment.Left
+    tpTitle.Parent = tpFrame
+
+    local tpToggleBtn = Instance.new("TextButton")
+    tpToggleBtn.Size = UDim2.new(0, 40, 0, 20)
+    tpToggleBtn.Position = UDim2.new(0, 2, 0, 15)
+    tpToggleBtn.Text = "OFF"
+    tpToggleBtn.TextScaled = true
+    tpToggleBtn.Font = Enum.Font.Gotham
+    tpToggleBtn.BackgroundColor3 = Color3.fromRGB(20, 25, 40)
+    tpToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+    tpToggleBtn.Parent = tpFrame
+    
+    local tpBtnCorner = Instance.new("UICorner")
+    tpBtnCorner.CornerRadius = UDim.new(0, 4)
+    tpBtnCorner.Parent = tpToggleBtn
+
+    tpToggleBtn.MouseButton1Click:Connect(function()
+        toggleTPWalk()
+    end)
+
+    local tpSpeedLabel = Instance.new("TextLabel")
+    tpSpeedLabel.Size = UDim2.new(0, 30, 0, 16)
+    tpSpeedLabel.Position = UDim2.new(0, 2, 0, 37)
+    tpSpeedLabel.BackgroundTransparency = 1
+    tpSpeedLabel.Text = "SPD"
+    tpSpeedLabel.TextScaled = true
+    tpSpeedLabel.Font = Enum.Font.Gotham
+    tpSpeedLabel.TextColor3 = Color3.fromRGB(150, 180, 200)
+    tpSpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    tpSpeedLabel.Parent = tpFrame
+
+    local tpSpeedBox = Instance.new("TextBox")
+    tpSpeedBox.Size = UDim2.new(0, 55, 0, 16)
+    tpSpeedBox.Position = UDim2.new(0, 45, 0, 37)
+    tpSpeedBox.Text = tostring(tpSpeed)
+    tpSpeedBox.TextScaled = true
+    tpSpeedBox.Font = Enum.Font.Gotham
+    tpSpeedBox.BackgroundColor3 = Color3.fromRGB(15, 20, 35)
+    tpSpeedBox.TextColor3 = Color3.fromRGB(255, 180, 50)
+    tpSpeedBox.ClearTextOnFocus = false
+    tpSpeedBox.Parent = tpFrame
+    
+    local tpBoxCorner = Instance.new("UICorner")
+    tpBoxCorner.CornerRadius = UDim.new(0, 4)
+    tpBoxCorner.Parent = tpSpeedBox
+
+    tpSpeedBox.FocusLost:Connect(function(enterPressed)
+        local n = tonumber(tpSpeedBox.Text)
+        if n then
+            tpSpeed = math.max(1, math.floor(n))
+        end
+        tpSpeedBox.Text = tostring(tpSpeed)
+    end)
+
+    local function makeDraggable(frame)
+        local dragging = false
+        local dragStart
+        local startPos
+        
+        frame.InputBegan:Connect(function(input)
+            if (input.UserInputType == Enum.UserInputType.MouseButton1 or 
+                input.UserInputType == Enum.UserInputType.Touch) and
+                input.Position.Y - frame.AbsolutePosition.Y < 28 then
+                dragging = true
+                dragStart = input.Position
+                startPos = frame.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                    end
+                end)
+            end
+        end)
+        
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or 
+                            input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - dragStart
+                frame.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end)
+    end
+    
+    makeDraggable(mainFrame)
+end
+
+local function createFlyControlUI()
+    flyControlFrame = Instance.new("Frame")
+    flyControlFrame.Size = UDim2.new(0, 160, 0, 130)
+    flyControlFrame.Position = UDim2.new(0, 12, 0, 120)
+    flyControlFrame.BackgroundColor3 = Color3.fromRGB(8, 12, 25)
+    flyControlFrame.BackgroundTransparency = 0.1
+    flyControlFrame.ClipsDescendants = true
+    flyControlFrame.Parent = screenGui
+    
+    local fcCorner = Instance.new("UICorner")
+    fcCorner.CornerRadius = UDim.new(0, 8)
+    fcCorner.Parent = flyControlFrame
+    
+    local fcStroke = Instance.new("UIStroke")
+    fcStroke.Thickness = 1
+    fcStroke.Color = Color3.fromRGB(0, 200, 255)
+    fcStroke.Transparency = 0.2
+    fcStroke.Parent = flyControlFrame
+
+    local fcTitleBar = Instance.new("Frame")
+    fcTitleBar.Size = UDim2.new(1, 0, 0, 26)
+    fcTitleBar.Position = UDim2.new(0, 0, 0, 0)
+    fcTitleBar.BackgroundColor3 = Color3.fromRGB(15, 25, 50)
+    fcTitleBar.BackgroundTransparency = 0.5
+    fcTitleBar.Parent = flyControlFrame
+    
+    local fcTitleCorner = Instance.new("UICorner")
+    fcTitleCorner.CornerRadius = UDim.new(0, 8)
+    fcTitleCorner.Parent = fcTitleBar
+
+    local fcTitleLabel = Instance.new("TextLabel")
+    fcTitleLabel.Size = UDim2.new(1, -35, 1, 0)
+    fcTitleLabel.Position = UDim2.new(0, 6, 0, 0)
+    fcTitleLabel.BackgroundTransparency = 1
+    fcTitleLabel.Text = "FLIGHT CTRL"
+    fcTitleLabel.TextScaled = true
+    fcTitleLabel.Font = Enum.Font.Gotham
+    fcTitleLabel.TextColor3 = Color3.fromRGB(0, 200, 255)
+    fcTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    fcTitleLabel.Parent = fcTitleBar
+
+    flyControlMinimizeBtn = Instance.new("TextButton")
+    flyControlMinimizeBtn.Size = UDim2.new(0, 22, 0, 22)
+    flyControlMinimizeBtn.Position = UDim2.new(1, -26, 0, 2)
+    flyControlMinimizeBtn.Text = "−"
+    flyControlMinimizeBtn.TextScaled = true
+    flyControlMinimizeBtn.Font = Enum.Font.Gotham
+    flyControlMinimizeBtn.BackgroundColor3 = Color3.fromRGB(20, 40, 70)
+    flyControlMinimizeBtn.TextColor3 = Color3.fromRGB(0, 200, 255)
+    flyControlMinimizeBtn.AutoButtonColor = false
+    flyControlMinimizeBtn.Parent = fcTitleBar
+    
+    local fcMinCorner = Instance.new("UICorner")
+    fcMinCorner.CornerRadius = UDim.new(0, 5)
+    fcMinCorner.Parent = flyControlMinimizeBtn
+
+    flyControlMinimizeBtn.MouseButton1Click:Connect(function()
+        flyControlMinimized = not flyControlMinimized
+        
+        local targetSize = flyControlMinimized and UDim2.new(0, 160, 0, 28) or UDim2.new(0, 160, 0, 130)
+        
+        local tween = TweenService:Create(flyControlFrame, 
+            TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {Size = targetSize}
+        )
+        tween:Play()
+        
+        flyControlMinimizeBtn.Text = flyControlMinimized and "+" or "−"
+        
+        for _, child in ipairs(flyControlFrame:GetChildren()) do
+            if child ~= fcTitleBar and child ~= flyControlMinimizeBtn then
+                child.Visible = not flyControlMinimized
+            end
+        end
+    end)
+
+    flyToggleBtn = Instance.new("TextButton")
+    flyToggleBtn.Size = UDim2.new(1, -16, 0, 28)
+    flyToggleBtn.Position = UDim2.new(0, 8, 0, 34)
+    flyToggleBtn.Text = "ENGAGE"
+    flyToggleBtn.TextScaled = true
+    flyToggleBtn.Font = Enum.Font.Gotham
+    flyToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 100, 200)
+    flyToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+    flyToggleBtn.Parent = flyControlFrame
+    
+    local fcToggleCorner = Instance.new("UICorner")
+    fcToggleCorner.CornerRadius = UDim.new(0, 6)
+    fcToggleCorner.Parent = flyToggleBtn
+
+    flyToggleBtn.MouseButton1Click:Connect(function()
+        toggleFly()
+    end)
+
+    flyStatusLabel = Instance.new("TextLabel")
+    flyStatusLabel.Size = UDim2.new(1, -16, 0, 16)
+    flyStatusLabel.Position = UDim2.new(0, 8, 0, 66)
+    flyStatusLabel.BackgroundTransparency = 1
+    flyStatusLabel.Text = "GROUNDED"
+    flyStatusLabel.TextScaled = true
+    flyStatusLabel.Font = Enum.Font.Gotham
+    flyStatusLabel.TextColor3 = Color3.fromRGB(100, 120, 150)
+    flyStatusLabel.TextXAlignment = Enum.TextXAlignment.Center
+    flyStatusLabel.Parent = flyControlFrame
+
+    local fcSpeedLabel = Instance.new("TextLabel")
+    fcSpeedLabel.Size = UDim2.new(0, 40, 0, 16)
+    fcSpeedLabel.Position = UDim2.new(0, 8, 0, 86)
+    fcSpeedLabel.BackgroundTransparency = 1
+    fcSpeedLabel.Text = "SPEED"
+    fcSpeedLabel.TextScaled = true
+    fcSpeedLabel.Font = Enum.Font.Gotham
+    fcSpeedLabel.TextColor3 = Color3.fromRGB(150, 180, 200)
+    fcSpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+    fcSpeedLabel.Parent = flyControlFrame
+
+    flySpeedDisplay = Instance.new("TextLabel")
+    flySpeedDisplay.Size = UDim2.new(0, 40, 0, 16)
+    flySpeedDisplay.Position = UDim2.new(1, -48, 0, 86)
+    flySpeedDisplay.BackgroundTransparency = 1
+    flySpeedDisplay.Text = tostring(flySpeed)
+    flySpeedDisplay.TextScaled = true
+    flySpeedDisplay.Font = Enum.Font.Gotham
+    flySpeedDisplay.TextColor3 = Color3.fromRGB(0, 200, 255)
+    flySpeedDisplay.TextXAlignment = Enum.TextXAlignment.Right
+    flySpeedDisplay.Parent = flyControlFrame
+
+    flySliderBar = Instance.new("Frame")
+    flySliderBar.Size = UDim2.new(1, -16, 0, 4)
+    flySliderBar.Position = UDim2.new(0, 8, 0, 106)
+    flySliderBar.BackgroundColor3 = Color3.fromRGB(20, 30, 50)
+    flySliderBar.Parent = flyControlFrame
+    
+    local fcSliderCorner = Instance.new("UICorner")
+    fcSliderCorner.CornerRadius = UDim.new(0, 2)
+    fcSliderCorner.Parent = flySliderBar
+
+    flySliderFill = Instance.new("Frame")
+    flySliderFill.Size = UDim2.new((flySpeed - minSpeed) / (maxSpeed - minSpeed), 0, 1, 0)
+    flySliderFill.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+    flySliderFill.Parent = flySliderBar
+    
+    local fcFillCorner = Instance.new("UICorner")
+    fcFillCorner.CornerRadius = UDim.new(0, 2)
+    fcFillCorner.Parent = flySliderFill
+
+    flySliderKnob = Instance.new("TextButton")
+    flySliderKnob.Size = UDim2.new(0, 16, 0, 16)
+    flySliderKnob.Position = UDim2.new((flySpeed - minSpeed) / (maxSpeed - minSpeed), -8, 0, -6)
+    flySliderKnob.Text = ""
+    flySliderKnob.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+    flySliderKnob.Parent = flySliderBar
+    
+    local fcKnobCorner = Instance.new("UICorner")
+    fcKnobCorner.CornerRadius = UDim.new(1, 0)
+    fcKnobCorner.Parent = flySliderKnob
+    
+    local fcKnobStroke = Instance.new("UIStroke")
+    fcKnobStroke.Thickness = 1.5
+    fcKnobStroke.Color = Color3.fromRGB(255, 255, 255)
+    fcKnobStroke.Transparency = 0.2
+    fcKnobStroke.Parent = flySliderKnob
+
+    local function updateFlySpeedFromSlider(position)
+        local barSize = flySliderBar.AbsoluteSize.X
+        if barSize <= 0 then return end
+        
+        local relativeX = math.clamp((position.X - flySliderBar.AbsolutePosition.X) / barSize, 0, 1)
+        local newSpeed = math.round(minSpeed + relativeX * (maxSpeed - minSpeed))
+        newSpeed = math.clamp(newSpeed, minSpeed, maxSpeed)
+        
+        flySpeed = newSpeed
+        if flySpeedDisplay then
+            flySpeedDisplay.Text = tostring(flySpeed)
+        end
+        
+        flySliderFill.Size = UDim2.new(relativeX, 0, 1, 0)
+        flySliderKnob.Position = UDim2.new(relativeX, -8, 0, -6)
+    end
+
+    local function startFlySliderDrag(input)
+        local connection
+        local endedConnection
+        
+        connection = UserInputService.InputChanged:Connect(function(inputChanged)
+            if inputChanged.UserInputType == Enum.UserInputType.MouseMovement or 
+               inputChanged.UserInputType == Enum.UserInputType.Touch then
+                updateFlySpeedFromSlider(inputChanged.Position)
+            end
+        end)
+        
+        endedConnection = UserInputService.InputEnded:Connect(function(inputEnded)
+            if inputEnded.UserInputType == Enum.UserInputType.MouseButton1 or 
+               inputEnded.UserInputType == Enum.UserInputType.Touch then
+                connection:Disconnect()
+                endedConnection:Disconnect()
+            end
+        end)
+    end
+
+    flySliderKnob.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or 
+           input.UserInputType == Enum.UserInputType.Touch then
+            startFlySliderDrag(input)
+        end
+    end)
+
+    flySliderBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or 
+           input.UserInputType == Enum.UserInputType.Touch then
+            updateFlySpeedFromSlider(input.Position)
+            startFlySliderDrag(input)
+        end
+    end)
+
+    local function makeFlyControlDraggable()
+        local dragging = false
+        local dragStart
+        local startPos
+        
+        flyControlFrame.InputBegan:Connect(function(input)
+            if (input.UserInputType == Enum.UserInputType.MouseButton1 or 
+                input.UserInputType == Enum.UserInputType.Touch) and
+                input.Position.Y - flyControlFrame.AbsolutePosition.Y < 26 then
+                dragging = true
+                dragStart = input.Position
+                startPos = flyControlFrame.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                    end
+                end)
+            end
+        end)
+        
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or 
+                            input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - dragStart
+                flyControlFrame.Position = UDim2.new(
+                    startPos.X.Scale,
+                    startPos.X.Offset + delta.X,
+                    startPos.Y.Scale,
+                    startPos.Y.Offset + delta.Y
+                )
+            end
+        end)
+    end
+    
+    makeFlyControlDraggable()
+end
+
+RunService.RenderStepped:Connect(function()
+    if mainFrame and flyFrame and tpFrame then
+        local flyBtn = flyFrame:FindFirstChildWhichIsA("TextButton")
+        local tpBtn = tpFrame:FindFirstChildWhichIsA("TextButton")
+        if flyBtn then 
+            flyBtn.Text = flying and "ON" or "OFF"
+            flyBtn.BackgroundColor3 = flying and Color3.fromRGB(180, 30, 30) or Color3.fromRGB(20, 25, 40)
+        end
+        if tpBtn then 
+            tpBtn.Text = tpWalking and "ON" or "OFF"
+            tpBtn.BackgroundColor3 = tpWalking and Color3.fromRGB(180, 130, 20) or Color3.fromRGB(20, 25, 40)
+        end
+    end
+
+    if flyToggleBtn then
+        flyToggleBtn.Text = flying and "DISENGAGE" or "ENGAGE"
+        flyToggleBtn.BackgroundColor3 = flying and Color3.fromRGB(180, 30, 30) or Color3.fromRGB(0, 100, 200)
+    end
+    
+    if flyStatusLabel then
+        flyStatusLabel.Text = flying and "FLYING" or "GROUNDED"
+        flyStatusLabel.TextColor3 = flying and Color3.fromRGB(0, 255, 150) or Color3.fromRGB(100, 120, 150)
+    end
+
+    if flying and humanoid and rootPart and bodyVelocity then
+        local camera = workspace.CurrentCamera
+        local moveDirection = humanoid.MoveDirection
+        
+        local vertical = 0
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            vertical = 1
+        elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or 
+               UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+            vertical = -1
+        end
+        
+        local flatMove = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+        local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+        local flatRight = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
+        
+        if flatLook.Magnitude > 0.001 then flatLook = flatLook.Unit end
+        if flatRight.Magnitude > 0.001 then flatRight = flatRight.Unit end
+        
+        local forwardAmount = flatMove:Dot(flatLook)
+        local rightAmount = flatMove:Dot(flatRight)
+        
+        local velocity = Vector3.new(0, 0, 0)
+        
+        local horizontalDir = (flatLook * forwardAmount + flatRight * rightAmount)
+        if horizontalDir.Magnitude > 0.01 then
+            horizontalDir = horizontalDir.Unit
+            velocity = Vector3.new(horizontalDir.X * flySpeed, 0, horizontalDir.Z * flySpeed)
+            rootPart.CFrame = CFrame.new(rootPart.Position, rootPart.Position + horizontalDir)
+        end
+        
+        if vertical ~= 0 then
+            local step = vertical * flySpeed * 0.016 * 2
+            rootPart.CFrame = rootPart.CFrame + Vector3.new(0, step, 0)
+        end
+        
+        bodyVelocity.Velocity = velocity
+    end
+
+    if tpWalking and humanoid and rootPart then
+        local camera = workspace.CurrentCamera
+        local flatMove = humanoid.MoveDirection
+
+        if flatMove.Magnitude > 0.05 then
+            local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+            local flatRight = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
+
+            if flatLook.Magnitude > 0.001 then flatLook = flatLook.Unit end
+            if flatRight.Magnitude > 0.001 then flatRight = flatRight.Unit end
+
+            local forwardAmount = flatMove:Dot(flatLook)
+            local rightAmount = flatMove:Dot(flatRight)
+
+            local moveDir = (flatLook * forwardAmount + flatRight * rightAmount)
+            if moveDir.Magnitude > 1 then
+                moveDir = moveDir.Unit
+            end
+
+            local stepSize = tpSpeed * 0.016
+            local newPosition = rootPart.Position + (moveDir * stepSize)
+            
+            rootPart.CFrame = CFrame.new(newPosition)
+            
+            if moveDir.Magnitude > 0.01 then
+                rootPart.CFrame = CFrame.new(rootPart.Position, rootPart.Position + moveDir)
+            end
+        end
+    end
+end)
+
+createMainUI()
+createFlyControlUI()
+
+task.spawn(function()
+    while true do
+        for _, v in pairs(workspace:GetDescendants()) do
+            if v.Name == "RiotShieldPart" then
+                v:Destroy()
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.5) do
+        local char = player.Character
+        if char then
+            local shield = char:FindFirstChild("RiotShieldPart")
+            if not shield then
+                local part = Instance.new("Part")
+                part.Name = "RiotShieldPart"
+                part.Size = Vector3.new(4, 6, 1)
+                part.CanCollide = true
+                part.Anchored = false
+                part.Parent = char
+                local weld = Instance.new("WeldConstraint")
+                weld.Part0 = part
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    weld.Part1 = hrp
+                    weld.Parent = part
+                end
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        local char = player.Character
+        if char then
+            local hum = char:FindFirstChild("Humanoid")
+            if hum then
+                hum.JumpPower = 100
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    hrp.Velocity = Vector3.new(hrp.Velocity.X, math.max(hrp.Velocity.Y, -50), hrp.Velocity.Z)
+                end
+            end
+        end
+    end
+end)
